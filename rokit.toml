@@ -1,0 +1,5 @@
+# Pins the Rojo version for the whole team, so nobody debugs a version mismatch.
+# `rokit install` fetches exactly this. To move up: `rokit add rojo-rbx/rojo`
+# (resolves latest and rewrites this file), then commit the change.
+[tools]
+rojo = "rojo-rbx/rojo@7.7.0"
