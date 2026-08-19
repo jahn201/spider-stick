@@ -60,7 +60,7 @@ end
 -- ==========================================================
 
 local gui = create("ScreenGui", {
-	Name = "SpiderSabongUI",
+	Name = "SpiderStickUI",
 	ResetOnSpawn = false,
 	IgnoreGuiInset = true,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -71,37 +71,6 @@ local gui = create("ScreenGui", {
 -- HUD
 -- ==========================================================
 
-local function currencyChip(order: number, currency: string, icon: string)
-	local chip = Components.panel({
-		Size = UDim2.fromOffset(140, 34),
-		BackgroundColor3 = Theme.Color.panel,
-		BackgroundTransparency = 0.08,
-		LayoutOrder = order,
-	})
-	Components.stroke(Theme.Color.line).Parent = chip
-
-	Components.label({
-		Text = icon,
-		TextSize = Theme.Text.header,
-		Size = UDim2.fromOffset(24, 34),
-		Position = UDim2.fromOffset(8, 0),
-		TextXAlignment = Enum.TextXAlignment.Center,
-		Parent = chip,
-	})
-
-	local value = Components.label({
-		Text = "0",
-		Font = Theme.Font.bold,
-		TextSize = Theme.Text.body,
-		TextColor3 = Theme.currencyColor(currency),
-		Size = UDim2.new(1, -40, 1, 0),
-		Position = UDim2.fromOffset(34, 0),
-		Parent = chip,
-	})
-
-	return chip, value
-end
-
 local hud = create("Frame", {
 	Name = "HUD",
 	BackgroundTransparency = 1,
@@ -111,27 +80,29 @@ local hud = create("Frame", {
 
 local currencyBar = create("Frame", {
 	BackgroundTransparency = 1,
-	Size = UDim2.fromOffset(300, 34),
+	Size = UDim2.fromOffset(340, 40),
 	Position = UDim2.fromOffset(14, 14),
 	Parent = hud,
 }, { Components.list(Enum.FillDirection.Horizontal, 8) })
 
 -- Plain glyphs, not emoji. Emoji fall back to whatever the font has and
 -- rendered as an unrelated symbol on the first pass -- not worth the risk.
-local pesosChip, pesosValue = currencyChip(1, "Pesos", "₱")
-pesosChip.Parent = currencyBar
-local bugsChip, bugsValue = currencyChip(2, "Bugs", "⌘")
+local cashChip, cashValue = Components.currencyChip("Cash", "$")
+cashChip.LayoutOrder = 1
+cashChip.Parent = currencyBar
+local bugsChip, bugsValue = Components.currencyChip("Bugs", "*")
+bugsChip.LayoutOrder = 2
 bugsChip.Parent = currencyBar
 
--- Top right: rebirth + fighter summary
+-- Left column, under the currency chips: who is fighting and what the
+-- multipliers currently are. Moved off the top-right so the leaderboard can
+-- live there, the way it does in every game in this genre.
 local infoPanel = Components.panel({
-	Size = UDim2.fromOffset(320, 70),
-	Position = UDim2.new(1, -334, 0, 14),
+	Size = UDim2.fromOffset(340, 74),
+	Position = UDim2.fromOffset(14, 60),
 	BackgroundColor3 = Theme.Color.panel,
-	BackgroundTransparency = 0.08,
 	Parent = hud,
 })
-Components.stroke(Theme.Color.line).Parent = infoPanel
 
 local fighterLabel = Components.label({
 	Text = "—",
@@ -268,6 +239,10 @@ local modalTitle = Components.label({
 local bodyHolder = create("Frame", {
 	Name = "Body",
 	BackgroundTransparency = 1,
+	-- Without this the scrolling content renders straight through the bottom
+	-- of the modal and out over the 3D world. ScrollingFrame clips its own
+	-- canvas, but the holder around it does not clip by default.
+	ClipsDescendants = true,
 	Size = UDim2.new(1, -(Theme.Pad * 2 + 8), 1, -(Theme.Pad * 2 + 34)),
 	Position = UDim2.fromOffset(Theme.Pad + 4, Theme.Pad + 34),
 	ZIndex = 7,
@@ -370,31 +345,200 @@ for _, name in Screens.order do
 end
 
 -- ==========================================================
--- NAV BAR
+-- NAVIGATION
 -- ==========================================================
--- The world ProximityPrompts are the intended way in; this bar is a fallback
--- so nothing is unreachable while the world is still placeholder geometry.
+-- Two groups, deliberately split by how often they are used:
+--
+--   BOTTOM BAR -- the loop. Fight, climb, hatch. Big, centre-bottom,
+--                 reachable with a thumb on mobile.
+--   RIGHT RAIL -- everything else. Meta screens you visit between runs.
+--
+-- The world ProximityPrompts still open the same screens; this is the
+-- always-available path so nothing is unreachable while the world is
+-- placeholder geometry.
 
-local nav = create("Frame", {
+local ACTION_BUTTONS = {
+	{ name = "Stick", label = "STICK", fill = Theme.Color.btnPrimary },
+	{ name = "Tower", label = "TOWER", fill = Theme.Color.blue },
+	{ name = "Hatch", label = "HATCH", fill = Theme.Color.btnGold },
+}
+
+local actionBar = create("Frame", {
 	BackgroundTransparency = 1,
 	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, 0, 1, -16),
-	Size = UDim2.fromOffset(6 * 106, 38),
+	Position = UDim2.new(0.5, 0, 1, -18),
+	Size = UDim2.fromOffset(3 * 124, 54),
 	Parent = hud,
-}, { Components.list(Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Center) })
+}, { Components.list(Enum.FillDirection.Horizontal, 10, Enum.HorizontalAlignment.Center) })
 
-for index, name in Screens.order do
+for index, entry in ipairs(ACTION_BUTTONS) do
 	Components.button({
-		Text = Screens.titles[name] or name,
-		TextSize = Theme.Text.small,
-		BackgroundColor3 = Theme.Color.panel,
-		BackgroundTransparency = 0.08,
-		Size = UDim2.fromOffset(100, 34),
+		Text = entry.label,
+		TextSize = Theme.Text.title,
+		BackgroundColor3 = entry.fill,
+		Size = UDim2.fromOffset(114, 54),
 		LayoutOrder = index,
-		Parent = nav,
+		Parent = actionBar,
 	}, function()
-		openScreen(name)
+		openScreen(entry.name)
 	end)
+end
+
+local RAIL_BUTTONS = {
+	{ name = "Rewards",    label = "REWARDS", fill = Theme.Color.orange },
+	{ name = "Shop",       label = "SHOP",    fill = Theme.Color.purple },
+	{ name = "Collection", label = "SPIDERS", fill = Theme.Color.btnNeutral },
+	{ name = "Fusion",     label = "FUSION",  fill = Theme.Color.blue },
+	{ name = "Rebirth",    label = "REBIRTH", fill = Theme.Color.danger },
+}
+
+local rail = create("Frame", {
+	BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -14, 0.5, 60),
+	Size = UDim2.fromOffset(66, #RAIL_BUTTONS * 70),
+	Parent = hud,
+}, { Components.list(Enum.FillDirection.Vertical, 8) })
+
+-- Kept so renderHud can update the notification badges without rebuilding
+-- the rail, which would eat the player's click if they happened to be
+-- pressing a button on the frame it rebuilt.
+local railButtons: { [string]: TextButton } = {}
+
+for index, entry in ipairs(RAIL_BUTTONS) do
+	local button = Components.railButton({
+		Label = entry.label,
+		Fill = entry.fill,
+		Size = UDim2.fromOffset(66, 62),
+		LayoutOrder = index,
+		Parent = rail,
+	}, function()
+		openScreen(entry.name)
+	end)
+	railButtons[entry.name] = button
+end
+
+local function setBadge(screenName: string, count: number)
+	local button = railButtons[screenName]
+	if not button then
+		return
+	end
+	local existing = button:FindFirstChild("Badge")
+	if existing then
+		existing:Destroy()
+	end
+	local badge = Components.badge(count)
+	if badge then
+		badge.Name = "Badge"
+		badge.Parent = button
+	end
+end
+
+-- ==========================================================
+-- TIMER PANEL  (free egg + active boosts)
+-- ==========================================================
+
+local timerHolder = create("Frame", {
+	BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -90, 0, 150),
+	Size = UDim2.fromOffset(220, 140),
+	Parent = hud,
+}, { Components.list(Enum.FillDirection.Vertical, 6) })
+
+local eggPanel, eggValue, eggFill = Components.timerPanel("NEXT EGG")
+eggPanel.LayoutOrder = 1
+eggPanel.Parent = timerHolder
+
+local eggStored = Components.outlineLabel({
+	Text = "",
+	TextSize = Theme.Text.tiny,
+	TextColor3 = Theme.Color.sub,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Size = UDim2.new(1, -24, 0, 14),
+	Position = UDim2.fromOffset(12, 44),
+	Parent = eggPanel,
+})
+
+local boostHolder = create("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	LayoutOrder = 2,
+	Parent = timerHolder,
+}, { Components.list(Enum.FillDirection.Vertical, 4) })
+
+-- ==========================================================
+-- LEADERBOARD
+-- ==========================================================
+-- Top-right, matching the genre convention. Populated by a separate
+-- LeaderboardUpdated event rather than by the profile push, because it
+-- changes on its own schedule and for reasons unrelated to this player.
+
+local leaderPanel = Components.panel({
+	Size = UDim2.fromOffset(300, 40),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	Position = UDim2.new(1, -314, 0, 14),
+	BackgroundColor3 = Theme.Color.panel,
+	Parent = hud,
+})
+
+local leaderRows = create("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, -16, 0, 0),
+	Position = UDim2.fromOffset(8, 26),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	Parent = leaderPanel,
+}, { Components.list(Enum.FillDirection.Vertical, 2) })
+
+Components.outlineLabel({
+	Text = "IN THIS SERVER",
+	TextSize = Theme.Text.tiny,
+	TextColor3 = Theme.Color.sub,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Size = UDim2.new(1, -16, 0, 18),
+	Position = UDim2.fromOffset(10, 4),
+	Parent = leaderPanel,
+})
+
+local function renderLeaderboard(payload)
+	for _, child in leaderRows:GetChildren() do
+		if not child:IsA("UIListLayout") then
+			child:Destroy()
+		end
+	end
+	if typeof(payload) ~= "table" or typeof(payload.rows) ~= "table" then
+		return
+	end
+
+	for index, row in ipairs(payload.rows) do
+		local line = create("Frame", {
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, 18),
+			LayoutOrder = index,
+			Parent = leaderRows,
+		})
+
+		Components.outlineLabel({
+			Text = ("%d. %s"):format(index, row.name),
+			TextSize = Theme.Text.tiny,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Size = UDim2.new(0.5, 0, 1, 0),
+			Parent = line,
+		})
+
+		Components.outlineLabel({
+			Text = ("$%s   R%d   F%d"):format(
+				Theme.abbreviate(row.cash), row.rebirths, row.towerFloor),
+			TextSize = Theme.Text.tiny,
+			TextColor3 = Theme.Color.gold,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			Position = UDim2.fromScale(0.5, 0),
+			Size = UDim2.new(0.5, 0, 1, 0),
+			Parent = line,
+		})
+	end
 end
 
 -- ==========================================================
@@ -406,7 +550,7 @@ local function renderHud()
 		return
 	end
 
-	pesosValue.Text = Theme.abbreviate(state.profile.pesos)
+	cashValue.Text = Theme.abbreviate(state.profile.cash)
 	bugsValue.Text = Theme.abbreviate(state.profile.bugs)
 
 	local equippedName = "no fighter"
@@ -433,6 +577,110 @@ local function renderHud()
 		state.profile.stickLosses)
 
 	saveWarning.Text = if state.derived.persistent then "" else "TEST MODE — PROGRESS NOT SAVING"
+
+	-- Notification badges. These are the whole reason a player opens a meta
+	-- screen at all -- an un-badged Rewards button is a button nobody presses.
+	local daily = state.derived.daily
+	local playtime = state.derived.playtime
+	local rewardCount = 0
+	if daily and daily.claimable then
+		rewardCount += 1
+	end
+	if playtime then
+		for _, entry in ipairs(playtime.entries) do
+			if entry.claimable then
+				rewardCount += 1
+			end
+		end
+	end
+	rewardCount += (state.derived.unusedCodes or 0)
+	setBadge("Rewards", rewardCount)
+
+	local freeEgg = state.derived.freeEgg
+	setBadge("Shop", 0)
+
+	if freeEgg then
+		eggStored.Text = ("stored %d/%d"):format(freeEgg.stored, freeEgg.max)
+	end
+
+	-- Rebuild the boost strip. Cheap: there are only ever a couple of kinds.
+	for _, child in boostHolder:GetChildren() do
+		if not child:IsA("UIListLayout") then
+			child:Destroy()
+		end
+	end
+	for index, boost in ipairs(state.derived.boosts or {}) do
+		if boost.active then
+			local chip = Components.panel({
+				Size = UDim2.new(1, 0, 0, 26),
+				BackgroundColor3 = Theme.Color.panel,
+				LayoutOrder = index,
+				Parent = boostHolder,
+			})
+			Components.outlineLabel({
+				Name = "BoostText",
+				Text = ("%s x%.1f  %s"):format(boost.icon, boost.multiplier, Theme.clock(boost.secondsLeft)),
+				TextSize = Theme.Text.tiny,
+				TextColor3 = Theme.Color.gold,
+				Size = UDim2.new(1, -12, 1, 0),
+				Position = UDim2.fromOffset(8, 0),
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Parent = chip,
+			})
+			chip:SetAttribute("BoostKind", boost.kind)
+			chip:SetAttribute("BoostSeconds", boost.secondsLeft)
+			chip:SetAttribute("BoostIcon", boost.icon)
+			chip:SetAttribute("BoostMultiplier", boost.multiplier)
+		end
+	end
+end
+
+-- ==========================================================
+-- LOCAL COUNTDOWN TICK
+-- ==========================================================
+-- The server sends a SNAPSHOT of every timer, not a live feed. Without a
+-- local tick the countdowns would sit frozen until the next profile push,
+-- which reads as a broken clock. So: remember when the snapshot arrived,
+-- and subtract elapsed time from it every second.
+--
+-- This is display only. Nothing here decides whether anything is claimable
+-- -- the server re-checks that on every claim, so a client with a wrong
+-- clock gets a refusal, not free rewards.
+
+local snapshotAt = os.clock()
+
+local function tickTimers()
+	if not state then
+		return
+	end
+	local elapsed = os.clock() - snapshotAt
+
+	local freeEgg = state.derived.freeEgg
+	if freeEgg then
+		local left = math.max(0, freeEgg.secondsLeft - elapsed)
+		if freeEgg.full then
+			eggValue.Text = "FULL"
+			eggFill.Size = UDim2.fromScale(1, 1)
+		else
+			eggValue.Text = Theme.clock(left)
+			local interval = math.max(1, freeEgg.intervalSeconds)
+			eggFill.Size = UDim2.fromScale(math.clamp(1 - (left / interval), 0, 1), 1)
+		end
+	end
+
+	for _, chip in boostHolder:GetChildren() do
+		local seconds = chip:GetAttribute("BoostSeconds")
+		if typeof(seconds) == "number" then
+			local label = chip:FindFirstChild("BoostText")
+			local left = math.max(0, seconds - elapsed)
+			if label and label:IsA("TextLabel") then
+				label.Text = ("%s x%.1f  %s"):format(
+					tostring(chip:GetAttribute("BoostIcon")),
+					chip:GetAttribute("BoostMultiplier") or 1,
+					Theme.clock(left))
+			end
+		end
+	end
 end
 
 local function renderAll()
@@ -451,7 +699,21 @@ end
 
 Net.event("ProfileUpdated").OnClientEvent:Connect(function(newState)
 	state = newState
+	snapshotAt = os.clock()
 	renderAll()
+	tickTimers()
+end)
+
+Net.event("LeaderboardUpdated").OnClientEvent:Connect(renderLeaderboard)
+
+task.spawn(function()
+	while true do
+		task.wait(1)
+		local ok, err = pcall(tickTimers)
+		if not ok then
+			warn("[UI] timer tick failed: " .. tostring(err))
+		end
+	end
 end)
 
 Net.event("Notify").OnClientEvent:Connect(function(payload)

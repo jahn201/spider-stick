@@ -7,3 +7,7 @@ test.rbxlx
 
 # Rokit installs tools per-machine
 /.rokit/
+
+# Scratch folder for files the Cowork device bridge could not delete.
+# Safe to remove entirely.
+/_to_delete/

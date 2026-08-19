@@ -35,7 +35,7 @@ export type Profile = {
 	dataVersion: number,
 
 	-- currency
-	pesos: number,
+	cash: number,
 	bugs: number,
 
 	-- collection
@@ -49,9 +49,49 @@ export type Profile = {
 	rebirths: number,
 
 	-- stats / bookkeeping
-	lifetimePesos: number,
+	lifetimeCash: number,
 	hatchCount: number,
 	lastSeen: number,     -- unix time, used for offline earnings
+
+	-- ---- Phase 2: retention ----
+	-- Boost kind -> ABSOLUTE unix expiry time. Never "seconds remaining":
+	-- a remaining-time counter drifts across disconnects and is trivial to
+	-- exploit. A stamp is just a comparison against os.time().
+	boosts: { [string]: number },
+
+	-- Daily login streak. dailyLastClaim is unix time of the last claim.
+	dailyStreak: number,
+	dailyLastClaim: number,
+
+	-- Free egg timer. freeEggStored is how many are banked (capped);
+	-- freeEggLastTick is when the timer last advanced.
+	freeEggStored: number,
+	freeEggLastTick: number,
+
+    -- Codes already used by this player, so none can be redeemed twice.
+	codesRedeemed: { [string]: boolean },
+
+	-- ---- Phase 2: monetization ----
+	-- Cache of gamepasses this player owns. Re-verified against Roblox on
+	-- every join; the cache exists so a MarketplaceService outage degrades
+	-- to "you keep what you had" instead of "your purchase vanished".
+	ownedPasses: { [string]: boolean },
+}
+
+-- One row of the in-server leaderboard.
+export type LeaderRow = {
+	userId: number,
+	name: string,
+	cash: number,
+	bugsRate: number,
+	rebirths: number,
+	towerFloor: number,
+}
+
+-- A single rarity's disclosed hatch odds, for the paid-random-items panel.
+export type OddsRow = {
+	rarity: string,
+	percent: number,
 }
 
 -- What a battle resolver hands back.

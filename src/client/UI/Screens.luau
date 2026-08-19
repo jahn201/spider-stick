@@ -43,11 +43,13 @@ Screens.titles = {
 	Collection = "My Spiders",
 	Fusion = "Fusion Altar",
 	Rebirth = "Rebirth",
+	Rewards = "Rewards",
+	Shop = "Shop",
 }
 
 -- Nav bar order. Config dictionaries have no guaranteed order, so anything
 -- the player sees in a list needs an explicit one.
-Screens.order = { "Stick", "Tower", "Hatch", "Collection", "Fusion", "Rebirth" }
+Screens.order = { "Stick", "Tower", "Hatch", "Collection", "Fusion", "Rewards", "Shop", "Rebirth" }
 
 -- Egg sacs sorted cheapest first, computed once.
 local SAC_ORDER: { string } = {}
@@ -139,7 +141,7 @@ function Screens.Stick(ctx, body: Frame)
 
 			Components.label({
 				Text = if unlocked
-					then ("win ₱%s  •  lose ₱%s"):format(
+					then ("win $%s  •  lose $%s"):format(
 						Theme.abbreviate(tier.basePayout),
 						Theme.abbreviate(tier.basePayout * Config.Stick.LossPayoutFraction))
 					else ("locked — needs %d wins (you have %d)"):format(tier.unlockAtWins, state.profile.stickWins),
@@ -168,7 +170,7 @@ function Screens.Stick(ctx, body: Frame)
 						return
 					end
 					result.TextColor3 = if response.won then Theme.Color.accent else Theme.Color.sub
-					result.Text = ("%s vs %s  —  %d to %d%s   +₱%s"):format(
+					result.Text = ("%s vs %s  —  %d to %d%s   +$%s"):format(
 						if response.won then "WON" else "LOST",
 						tostring(response.opponentName),
 						response.playerScore, response.opponentScore,
@@ -222,7 +224,7 @@ function Screens.Tower(ctx, body: Frame)
 			if response.won then "CLEARED" else "failed",
 			response.playerScore, response.opponentScore,
 			if response.crit then "  CRIT!" else "",
-			if response.payout > 0 then ("   +₱" .. Theme.abbreviate(response.payout)) else "")
+			if response.payout > 0 then ("   +$" .. Theme.abbreviate(response.payout)) else "")
 	end
 
 	Components.button({
@@ -344,16 +346,70 @@ function Screens.Hatch(ctx, body: Frame)
 
 		local full = state.derived.usedSlots >= state.derived.maxSlots
 
+		-- ---- free egg ----
+		local freeEgg = state.derived.freeEgg
+		if freeEgg then
+			local ready = freeEgg.stored > 0
+			local freeRow = Components.panel({
+				Size = UDim2.new(1, 0, 0, 52),
+				BackgroundColor3 = if ready then Theme.Color.panelAlt else Theme.Color.panel,
+				LayoutOrder = 0,
+				Parent = listHolder,
+			})
+
+			Components.outlineLabel({
+				Text = ("FREE EGG   %d/%d"):format(freeEgg.stored, freeEgg.max),
+				TextSize = Theme.Text.body,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				Size = UDim2.new(1, -110, 0, 18),
+				Position = UDim2.fromOffset(12, 8),
+				Parent = freeRow,
+			})
+
+			Components.label({
+				Text = if freeEgg.full
+					then "storage full — claim one to restart the timer"
+					else ("next in %s"):format(Theme.clock(freeEgg.secondsLeft)),
+				TextSize = Theme.Text.tiny,
+				TextColor3 = if freeEgg.full then Theme.Color.danger else Theme.Color.sub,
+				Size = UDim2.new(1, -110, 0, 14),
+				Position = UDim2.fromOffset(12, 28),
+				Parent = freeRow,
+			})
+
+			Components.button({
+				Text = "CLAIM",
+				TextSize = Theme.Text.small,
+				BackgroundColor3 = if ready then Theme.Color.btnPrimary else Theme.Color.raised,
+				TextColor3 = if ready then Theme.Color.text else Theme.Color.dim,
+				Size = UDim2.fromOffset(84, 30),
+				Position = UDim2.new(1, -96, 0, 11),
+				Parent = freeRow,
+			}, function()
+				local response = ctx.invoke("ClaimFreeEgg")
+				if not response.ok then
+					ctx.toast(response.err or "No free eggs yet.", "warn")
+					return
+				end
+				showReveal(response.spider)
+			end)
+		end
+
 		for index, sacId in SAC_ORDER do
 			local sac = Config.EggSacs[sacId]
 			local locked = state.profile.rebirths < sac.unlockAtRebirth
-			local affordable = state.profile.pesos >= sac.cost
+			local affordable = state.profile.cash >= sac.cost
 			local usable = not locked and affordable and not full
 
+			-- Stride of 100 so the odds table for this sac can slot in at
+			-- index*100 + 1, directly beneath its own row. With LayoutOrder =
+			-- index the odds all sorted AFTER every sac and the player could
+			-- not tell which percentages belonged to which sac -- which for a
+			-- disclosure surface is the same as not disclosing them.
 			local row = Components.panel({
 				Size = UDim2.new(1, 0, 0, 52),
 				BackgroundColor3 = if locked then Theme.Color.panel else Theme.Color.panelAlt,
-				LayoutOrder = index,
+				LayoutOrder = index * 100,
 				Parent = listHolder,
 			})
 
@@ -370,11 +426,11 @@ function Screens.Hatch(ctx, body: Frame)
 			if locked then
 				subtitle = ("locked — needs rebirth %d"):format(sac.unlockAtRebirth)
 			else
-				subtitle = ("₱%s"):format(Theme.abbreviate(sac.cost))
+				subtitle = ("$%s"):format(Theme.abbreviate(sac.cost))
 				if full then
 					subtitle ..= "   — web is full"
 				elseif not affordable then
-					subtitle ..= "   — not enough pesos"
+					subtitle ..= "   — not enough cash"
 				end
 			end
 
@@ -404,6 +460,24 @@ function Screens.Hatch(ctx, body: Frame)
 				end
 				showReveal(response.spider)
 			end)
+
+			-- Odds disclosure. Required to be visible BEFORE the player can
+			-- reach a purchase, so it is rendered inline with every sac
+			-- rather than hidden behind a tooltip. Server-supplied.
+			local odds = state.derived.hatchOdds and state.derived.hatchOdds[sacId]
+			if odds and #odds > 0 and not locked then
+				local table_ = Components.oddsTable(odds, {
+					LayoutOrder = index * 100 + 1,
+					BackgroundColor3 = Theme.Color.panel,
+					Parent = listHolder,
+				})
+				-- Name the sac on the table itself. "HATCH CHANCES" alone is
+				-- ambiguous the moment there is more than one sac on screen.
+				local heading = table_:FindFirstChildWhichIsA("TextLabel")
+				if heading then
+					heading.Text = ("%s — HATCH CHANCES"):format(sac.displayName:upper())
+				end
+			end
 		end
 	end
 
@@ -466,7 +540,7 @@ function Screens.Collection(ctx, body: Frame)
 			ctx.toast(response.err or "Could not sell.", "warn")
 			return
 		end
-		ctx.toast(("Sold for ₱%s"):format(Theme.abbreviate(response.value)), "success")
+		ctx.toast(("Sold for $%s"):format(Theme.abbreviate(response.value)), "success")
 		selectedUid = nil
 	end)
 
@@ -668,7 +742,7 @@ function Screens.Rebirth(ctx, body: Frame)
 	})
 
 	Components.label({
-		Text = ("Kept: rebirth count, lifetime pesos, Stick win record%s.\nReset: pesos, bugs, your collection%s.")
+		Text = ("Kept: rebirth count, lifetime cash, Stick win record%s.\nReset: cash, bugs, your collection%s.")
 			:format(
 				if Config.Rebirth.KeepMutatedSpiders then ", mutated spiders" else "",
 				if Config.Rebirth.KeepTowerProgress then "" else ", Tower floors"),
@@ -703,11 +777,11 @@ function Screens.Rebirth(ctx, body: Frame)
 			return
 		end
 		local cost = state.derived.rebirthCost
-		summary.Text = ("Rebirth %d of %d\nEarnings multiplier: x%.2f\n\nNext rebirth costs ₱%s. You have ₱%s.")
+		summary.Text = ("Rebirth %d of %d\nEarnings multiplier: x%.2f\n\nNext rebirth costs $%s. You have $%s.")
 			:format(
 				state.profile.rebirths, Config.Rebirth.MaxRebirths,
 				state.derived.earningsMultiplier,
-				Theme.abbreviate(cost), Theme.abbreviate(state.profile.pesos))
+				Theme.abbreviate(cost), Theme.abbreviate(state.profile.cash))
 
 		local ready = state.derived.canRebirth
 		confirm.BackgroundColor3 = if ready then Theme.Color.gold else Theme.Color.raised
@@ -716,5 +790,365 @@ function Screens.Rebirth(ctx, body: Frame)
 
 	return refresh
 end
+
+-- ==========================================================
+-- REWARDS  (daily streak / playtime chests / codes)
+-- ==========================================================
+
+function Screens.Rewards(ctx, body: Frame)
+	Components.list(Enum.FillDirection.Vertical, 8).Parent = body
+
+	local scroller = Components.scroll({ Parent = body, Size = UDim2.new(1, 0, 1, 0) })
+	local holder = create("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, -6, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Parent = scroller,
+	}, { Components.list(Enum.FillDirection.Vertical, 8) })
+
+	local function sectionHeader(text: string, order: number)
+		Components.outlineLabel({
+			Text = text,
+			TextSize = Theme.Text.header,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, 0, 0, 24),
+			LayoutOrder = order,
+			Parent = holder,
+		})
+	end
+
+	local function refresh(state)
+		clearChildren(holder)
+		if not state then
+			return
+		end
+
+		-- ---------- daily streak ----------
+		local daily = state.derived.daily
+		sectionHeader("DAILY STREAK", 1)
+
+		local dailyPanel = Components.panel({
+			Size = UDim2.new(1, 0, 0, 92),
+			LayoutOrder = 2,
+			Parent = holder,
+		})
+
+		Components.outlineLabel({
+			Text = ("Day %d  •  streak %d"):format(daily.nextDay, daily.streak),
+			TextSize = Theme.Text.body,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, -140, 0, 20),
+			Position = UDim2.fromOffset(12, 10),
+			Parent = dailyPanel,
+		})
+
+		Components.label({
+			Text = ("$%s  +  %s Bugs"):format(Theme.abbreviate(daily.nextCash), Theme.abbreviate(daily.nextBugs)),
+			TextSize = Theme.Text.small,
+			TextColor3 = Theme.Color.gold,
+			Size = UDim2.new(1, -140, 0, 16),
+			Position = UDim2.fromOffset(12, 32),
+			Parent = dailyPanel,
+		})
+
+		Components.label({
+			Text = if daily.claimable
+				then "ready to claim"
+				else ("next in %s"):format(Theme.clock(daily.secondsLeft)),
+			TextSize = Theme.Text.tiny,
+			TextColor3 = if daily.claimable then Theme.Color.accent else Theme.Color.sub,
+			Size = UDim2.new(1, -140, 0, 14),
+			Position = UDim2.fromOffset(12, 52),
+			Parent = dailyPanel,
+		})
+
+		Components.button({
+			Text = if daily.claimable then "CLAIM" else "WAIT",
+			TextSize = Theme.Text.body,
+			BackgroundColor3 = if daily.claimable then Theme.Color.btnPrimary else Theme.Color.raised,
+			TextColor3 = if daily.claimable then Theme.Color.text else Theme.Color.dim,
+			Size = UDim2.fromOffset(110, 40),
+			Position = UDim2.new(1, -122, 0, 26),
+			Parent = dailyPanel,
+		}, function()
+			local response = ctx.invoke("ClaimDaily")
+			if not response.ok then
+				ctx.toast(response.err or "Not yet.", "warn")
+				return
+			end
+			ctx.toast(("Day %d: %s"):format(response.day, response.summary), "success")
+		end)
+
+		-- ---------- playtime chests ----------
+		sectionHeader("PLAYTIME CHESTS", 3)
+
+		local playtime = state.derived.playtime
+		if playtime then
+			for _, entry in ipairs(playtime.entries) do
+				local row = Components.panel({
+					Size = UDim2.new(1, 0, 0, 48),
+					BackgroundColor3 = if entry.claimable then Theme.Color.panelAlt else Theme.Color.panel,
+					LayoutOrder = 3 + entry.index,
+					Parent = holder,
+				})
+
+				Components.outlineLabel({
+					Text = ("%d MIN"):format(entry.minutes),
+					TextSize = Theme.Text.body,
+					TextColor3 = if entry.claimed then Theme.Color.dim else Theme.Color.text,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					Size = UDim2.new(1, -120, 0, 18),
+					Position = UDim2.fromOffset(12, 6),
+					Parent = row,
+				})
+
+				local status
+				if entry.claimed then
+					status = "claimed"
+				elseif entry.claimable then
+					status = ("$%s + %s Bugs"):format(Theme.abbreviate(entry.cash), Theme.abbreviate(entry.bugs))
+				else
+					status = ("%s to go"):format(Theme.clock(entry.secondsLeft))
+				end
+
+				Components.label({
+					Text = status,
+					TextSize = Theme.Text.tiny,
+					TextColor3 = if entry.claimable then Theme.Color.gold else Theme.Color.sub,
+					Size = UDim2.new(1, -120, 0, 14),
+					Position = UDim2.fromOffset(12, 26),
+					Parent = row,
+				})
+
+				Components.button({
+					Text = if entry.claimed then "DONE" elseif entry.claimable then "OPEN" else "LOCKED",
+					TextSize = Theme.Text.small,
+					BackgroundColor3 = if entry.claimable then Theme.Color.btnGold else Theme.Color.raised,
+					TextColor3 = if entry.claimable then Theme.Color.scrim else Theme.Color.dim,
+					Size = UDim2.fromOffset(96, 30),
+					Position = UDim2.new(1, -108, 0, 9),
+					Parent = row,
+				}, function()
+					local response = ctx.invoke("ClaimPlaytime", entry.index)
+					if not response.ok then
+						ctx.toast(response.err or "Not ready.", "warn")
+						return
+					end
+					ctx.toast(("%d min chest: %s"):format(response.minutes, response.summary), "success")
+				end)
+			end
+		end
+
+		-- ---------- codes ----------
+		sectionHeader("CODES", 50)
+
+		local codePanel = Components.panel({
+			Size = UDim2.new(1, 0, 0, 76),
+			LayoutOrder = 51,
+			Parent = holder,
+		})
+
+		local box = create("TextBox", {
+			Size = UDim2.new(1, -140, 0, 36),
+			Position = UDim2.fromOffset(12, 10),
+			BackgroundColor3 = Theme.Color.line,
+			BorderSizePixel = 0,
+			Font = Theme.Font.regular,
+			TextSize = Theme.Text.body,
+			TextColor3 = Theme.Color.text,
+			PlaceholderText = "enter a code",
+			PlaceholderColor3 = Theme.Color.dim,
+			ClearTextOnFocus = false,
+			Text = "",
+			Parent = codePanel,
+		}, {
+			Components.corner(Theme.Radius.small),
+			Components.stroke(Theme.Color.outline, Theme.Stroke.thin),
+		})
+
+		Components.label({
+			Text = ("%d code%s you have not used"):format(
+				state.derived.unusedCodes,
+				if state.derived.unusedCodes == 1 then "" else "s"),
+			TextSize = Theme.Text.tiny,
+			TextColor3 = Theme.Color.sub,
+			Size = UDim2.new(1, -24, 0, 14),
+			Position = UDim2.fromOffset(12, 50),
+			Parent = codePanel,
+		})
+
+		Components.button({
+			Text = "REDEEM",
+			TextSize = Theme.Text.small,
+			BackgroundColor3 = Theme.Color.btnPrimary,
+			Size = UDim2.fromOffset(110, 36),
+			Position = UDim2.new(1, -122, 0, 10),
+			Parent = codePanel,
+		}, function()
+			local typed = box.Text
+			local response = ctx.invoke("RedeemCode", typed)
+			if not response.ok then
+				ctx.toast(response.err or "Invalid code.", "warn")
+				return
+			end
+			box.Text = ""
+			ctx.toast(("Code accepted: %s"):format(response.summary), "success")
+		end)
+	end
+
+	return refresh
+end
+
+-- ==========================================================
+-- SHOP
+-- ==========================================================
+-- Every assetId is 0 until the passes and products are actually created on
+-- the Roblox site, so every button here renders as SOON rather than firing a
+-- prompt that would error. The server refuses a 0-id purchase too -- the
+-- client-side greying out is a courtesy, not the check.
+
+function Screens.Shop(ctx, body: Frame)
+	Components.list(Enum.FillDirection.Vertical, 8).Parent = body
+
+	local scroller = Components.scroll({ Parent = body, Size = UDim2.new(1, 0, 1, 0) })
+	local holder = create("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, -6, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Parent = scroller,
+	}, { Components.list(Enum.FillDirection.Vertical, 8) })
+
+	local function row(order: number, title: string, subtitle: string, buttonText: string, enabled: boolean, onClick)
+		local panel = Components.panel({
+			Size = UDim2.new(1, 0, 0, 56),
+			BackgroundColor3 = if enabled then Theme.Color.panelAlt else Theme.Color.panel,
+			LayoutOrder = order,
+			Parent = holder,
+		})
+
+		Components.outlineLabel({
+			Text = title,
+			TextSize = Theme.Text.body,
+			TextColor3 = if enabled then Theme.Color.text else Theme.Color.dim,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, -130, 0, 18),
+			Position = UDim2.fromOffset(12, 8),
+			Parent = panel,
+		})
+
+		Components.label({
+			Text = subtitle,
+			TextSize = Theme.Text.tiny,
+			TextColor3 = Theme.Color.sub,
+			TextWrapped = true,
+			Size = UDim2.new(1, -130, 0, 26),
+			Position = UDim2.fromOffset(12, 26),
+			Parent = panel,
+		})
+
+		Components.button({
+			Text = buttonText,
+			TextSize = Theme.Text.small,
+			BackgroundColor3 = if enabled then Theme.Color.btnGold else Theme.Color.raised,
+			TextColor3 = if enabled then Theme.Color.scrim else Theme.Color.dim,
+			Size = UDim2.fromOffset(106, 34),
+			Position = UDim2.new(1, -118, 0, 11),
+			Parent = panel,
+		}, onClick)
+	end
+
+	local function refresh(state)
+		clearChildren(holder)
+		if not state then
+			return
+		end
+
+		-- Read from state, never invoke from inside refresh(). refresh runs on
+		-- every server push, so a remote call here re-triggers the very push
+		-- that called it.
+		local shop = state.derived.shop
+		if not shop then
+			Components.label({
+				Text = "Shop unavailable right now.",
+				TextColor3 = Theme.Color.danger,
+				Size = UDim2.new(1, 0, 0, 24),
+				Parent = holder,
+			})
+			return
+		end
+
+		Components.outlineLabel({
+			Text = "GAMEPASSES",
+			TextSize = Theme.Text.header,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, 0, 0, 24),
+			LayoutOrder = 1,
+			Parent = holder,
+		})
+
+		for index, pass in ipairs(shop.passes) do
+			local owned = pass.owned
+			local enabled = pass.available and not owned
+			row(
+				1 + index,
+				pass.displayName,
+				pass.description,
+				if owned then "OWNED" elseif pass.available then ("R$ " .. tostring(pass.priceHint)) else "SOON",
+				enabled,
+				function()
+					local r = ctx.invoke("PromptPurchase", "Pass", pass.id)
+					if not r.ok then
+						ctx.toast(r.err or "Not available.", "warn")
+					end
+				end
+			)
+		end
+
+		Components.outlineLabel({
+			Text = "CURRENCY",
+			TextSize = Theme.Text.header,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, 0, 0, 24),
+			LayoutOrder = 40,
+			Parent = holder,
+		})
+
+		for index, product in ipairs(shop.products) do
+			row(
+				40 + index,
+				product.displayName,
+				if product.grantCash > 0
+					then "Spendable on egg sacs. Hatch chances are shown on the Egg Sacs screen."
+					else "Spendable on fusion. No random outcome.",
+				if product.available then ("R$ " .. tostring(product.priceHint)) else "SOON",
+				product.available,
+				function()
+					local r = ctx.invoke("PromptPurchase", "Product", product.id)
+					if not r.ok then
+						ctx.toast(r.err or "Not available.", "warn")
+					end
+				end
+			)
+		end
+
+		-- Shown when Roblox has told us this account may not be sold paid
+		-- random items. Saying so plainly is better than silently hiding
+		-- half the shop and letting them think it is a bug.
+		if shop.randomRestricted then
+			Components.label({
+				Text = "Some currency packs are unavailable on this account.",
+				TextSize = Theme.Text.tiny,
+				TextColor3 = Theme.Color.sub,
+				TextWrapped = true,
+				Size = UDim2.new(1, 0, 0, 32),
+				LayoutOrder = 90,
+				Parent = holder,
+			})
+		end
+	end
+
+	return refresh
+end
+
 
 return Screens

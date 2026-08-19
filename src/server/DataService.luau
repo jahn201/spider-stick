@@ -57,7 +57,7 @@ end
 local function defaultProfile(): Types.Profile
 	return {
 		dataVersion = Config.Game.DataVersion,
-		pesos = Config.Currency.Pesos.StartingAmount,
+		cash = Config.Currency.Cash.StartingAmount,
 		bugs = Config.Currency.Bugs.StartingAmount,
 		spiders = {},
 		equippedUid = nil,
@@ -65,9 +65,20 @@ local function defaultProfile(): Types.Profile
 		stickLosses = 0,
 		towerFloor = 0,
 		rebirths = 0,
-		lifetimePesos = 0,
+		lifetimeCash = 0,
 		hatchCount = 0,
 		lastSeen = os.time(),
+
+		-- Phase 2: retention
+		boosts = {},
+		dailyStreak = 0,
+		dailyLastClaim = 0,
+		freeEggStored = 0,
+		freeEggLastTick = os.time(),
+		codesRedeemed = {},
+
+		-- Phase 2: monetization
+		ownedPasses = {},
 	}
 end
 
@@ -91,10 +102,34 @@ local function reconcile(saved: any): Types.Profile
 	if typeof(saved.spiders) ~= "table" then
 		saved.spiders = {}
 	end
-	for _, numericField in { "pesos", "bugs", "stickWins", "stickLosses", "towerFloor", "rebirths", "lifetimePesos", "hatchCount" } do
+	for _, numericField in { "cash", "bugs", "stickWins", "stickLosses", "towerFloor", "rebirths", "lifetimeCash", "hatchCount", "dailyStreak", "dailyLastClaim", "freeEggStored", "freeEggLastTick" } do
 		if typeof(saved[numericField]) ~= "number" or saved[numericField] ~= saved[numericField] then
 			saved[numericField] = template[numericField]
 		end
+	end
+
+	-- Phase 2 maps. A corrupt or hand-edited entry here would otherwise
+	-- surface as "attempt to index a number" deep inside BoostService.
+	for _, mapField in { "boosts", "codesRedeemed", "ownedPasses" } do
+		if typeof(saved[mapField]) ~= "table" then
+			saved[mapField] = {}
+		end
+	end
+
+	-- Boost expiries are absolute unix stamps. Anything non-numeric, or so
+	-- far in the future it could only be tampering, gets dropped rather than
+	-- trusted -- a bad stamp here is a permanent x2 for that account.
+	local maxSaneExpiry = os.time() + Config.BoostMaxSeconds + 60
+	for kind, expiry in pairs(saved.boosts) do
+		if typeof(expiry) ~= "number" or expiry ~= expiry or expiry > maxSaneExpiry then
+			saved.boosts[kind] = nil
+		end
+	end
+
+	-- Free eggs cannot exceed the cap even if an old save says otherwise
+	-- (for example after the cap is lowered in a balance patch).
+	if saved.freeEggStored > Config.Rewards.FreeEgg.MaxStored then
+		saved.freeEggStored = Config.Rewards.FreeEgg.MaxStored
 	end
 
 	-- The session lock is storage bookkeeping, not player data. Strip it so it

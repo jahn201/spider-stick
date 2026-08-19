@@ -113,7 +113,7 @@ function SpiderVisual.rarityColor(rarity: string): Color3
 	return if def then def.color else Color3.fromRGB(170, 170, 170)
 end
 
--- "Bahay Spider" rather than "Bahay".
+-- "House Spider" rather than "HouseSpider".
 function SpiderVisual.displayName(spider: Types.Spider): string
 	local species = Config.Species[spider.species]
 	local base = if species then species.displayName else spider.species

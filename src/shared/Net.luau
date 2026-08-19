@@ -25,6 +25,7 @@ Net.Events = {
 	"Notify",         -- toast/banner messages ("Hatched a Mythic!")
 	"FightPlayed",    -- fires when a fight resolves, so the client can animate
 	"OpenScreen",     -- a world ProximityPrompt asked the UI to open a screen
+	"LeaderboardUpdated", -- periodic in-server ranking push
 }
 
 -- Client -> Server, request/response. EVERY one of these is validated
@@ -38,6 +39,16 @@ Net.Functions = {
 	"Equip",
 	"SellSpider",
 	"Rebirth",
+
+	-- Phase 2: retention
+	"ClaimDaily",
+	"ClaimPlaytime",
+	"ClaimFreeEgg",
+	"RedeemCode",
+
+	-- Phase 2: monetization
+	"GetShop",
+	"PromptPurchase",
 }
 
 local FOLDER_NAME = "Remotes"

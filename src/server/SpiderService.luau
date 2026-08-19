@@ -53,7 +53,24 @@ end
 
 function SpiderService.maxSlots(profile: Types.Profile): number
 	local slots = Config.Inventory.BaseSlots + (Config.Inventory.SlotsPerRebirth * profile.rebirths)
+
+	-- Gamepass slots. Read straight from Config.Shop.PassEffects rather than
+	-- requiring MonetizationService, so this module stays dependency-free and
+	-- can still be required by a headless test with no Players service.
+	for id, owned in pairs(profile.ownedPasses or {}) do
+		if owned then
+			local effect = Config.Shop.PassEffects[id]
+			if effect and effect.extraSlots then
+				slots += effect.extraSlots
+			end
+		end
+	end
+
 	return math.min(slots, Config.Inventory.MaxSlots)
+end
+
+function SpiderService.isFull(profile: Types.Profile): boolean
+	return #profile.spiders >= SpiderService.maxSlots(profile)
 end
 
 function SpiderService.findByUid(profile: Types.Profile, uid: string): (Types.Spider?, number?)
@@ -106,7 +123,32 @@ end
 -- ROLLING
 -- ==========================================================
 
-local function rollRarity(weights: { [string]: number }): string
+-- Applies a luck multiplier to a sac's weight table.
+--
+-- THIS IS THE SINGLE SOURCE OF TRUTH FOR HATCH ODDS. The odds we are legally
+-- required to disclose (MonetizationService.hatchOdds) are computed from this
+-- same function, so the number shown to the player can never drift away from
+-- the number the roll actually uses. Do not reimplement this maths anywhere.
+--
+-- Luck raises every non-Common weight; Common is left alone and the whole
+-- table is renormalised by the roll. So x2 luck does NOT mean "twice as many
+-- Legendaries" -- it means the non-Common slice of the pie doubles.
+function SpiderService.effectiveWeights(weights: { [string]: number }, luckMultiplier: number?): { [string]: number }
+	local luck = luckMultiplier or 1.0
+	local out: { [string]: number } = {}
+	for _, rarityId in Config.RarityOrder do
+		local w = weights[rarityId] or 0
+		if w > 0 and rarityId ~= "Common" then
+			w *= luck
+		end
+		out[rarityId] = w
+	end
+	return out
+end
+
+local function rollRarity(rawWeights: { [string]: number }, luckMultiplier: number?): string
+	local weights = SpiderService.effectiveWeights(rawWeights, luckMultiplier)
+
 	local total = 0
 	for _, rarityId in Config.RarityOrder do
 		total += (weights[rarityId] or 0)
@@ -145,7 +187,7 @@ function SpiderService.createSpider(rarityId: string, speciesId: string?): Types
 		if pool and #pool > 0 then
 			chosen = pool[rng:NextInteger(1, #pool)]
 		else
-			chosen = "Bahay"
+			chosen = "HouseSpider"
 		end
 	end
 
@@ -169,7 +211,14 @@ end
 -- HATCH
 -- ==========================================================
 
-function SpiderService.hatch(profile: Types.Profile, sacId: string): Types.Response
+-- opts.free          -- skip the cost (free-egg timer path)
+-- opts.luckMultiplier -- combined boost + gamepass luck, computed by the caller
+--                       so this module never has to know boosts exist
+function SpiderService.hatch(profile: Types.Profile, sacId: string, opts: { free: boolean?, luckMultiplier: number? }?): Types.Response
+	opts = opts or {}
+	local free = opts.free == true
+	local luck = opts.luckMultiplier or 1.0
+
 	local sac = Config.EggSacs[sacId]
 	if not sac then
 		return { ok = false, err = "Unknown egg sac." }
@@ -179,17 +228,17 @@ function SpiderService.hatch(profile: Types.Profile, sacId: string): Types.Respo
 		return { ok = false, err = ("%s unlocks at rebirth %d."):format(sac.displayName, sac.unlockAtRebirth) }
 	end
 
-	if #profile.spiders >= SpiderService.maxSlots(profile) then
+	if SpiderService.isFull(profile) then
 		return { ok = false, err = "Your web is full. Sell or fuse a spider first." }
 	end
 
 	-- Spend BEFORE rolling. If the spend fails we never generated anything,
 	-- so there is no partial state to unwind.
-	if not EconomyService.spend(profile, sac.currency, sac.cost) then
+	if not free and not EconomyService.spend(profile, sac.currency, sac.cost) then
 		return { ok = false, err = ("Not enough %s."):format(sac.currency) }
 	end
 
-	local rarityId = rollRarity(sac.weights)
+	local rarityId = rollRarity(sac.weights, luck)
 	local spider = SpiderService.createSpider(rarityId)
 
 	table.insert(profile.spiders, spider)
@@ -204,7 +253,7 @@ function SpiderService.hatch(profile: Types.Profile, sacId: string): Types.Respo
 		profile.equippedUid = spider.uid
 	end
 
-	return { ok = true, spider = spider, sacId = sacId }
+	return { ok = true, spider = spider, sacId = sacId, free = free }
 end
 
 -- ==========================================================
@@ -322,7 +371,7 @@ function SpiderService.sell(profile: Types.Profile, uid: string): Types.Response
 
 	-- Refunds do NOT get the rebirth multiplier -- that bonus is for earning,
 	-- not for cashing out an existing asset.
-	EconomyService.award(profile, "Pesos", value, false)
+	EconomyService.award(profile, "Cash", value, false)
 
 	if profile.equippedUid == uid then
 		profile.equippedUid = nil

@@ -122,7 +122,12 @@ function Components.panel(props: { [string]: any }?, children: { Instance }?): F
 		end
 	end
 
-	local kids: { Instance } = { Components.corner(Theme.Radius.medium) }
+	-- Every panel gets the outline. In this art direction a borderless
+	-- surface reads as a rendering bug, not as a design choice.
+	local kids: { Instance } = {
+		Components.corner(Theme.Radius.medium),
+		Components.stroke(Theme.Color.outline, Theme.Stroke.thick),
+	}
 	if children then
 		for _, child in children do
 			table.insert(kids, child)
@@ -142,17 +147,20 @@ function Components.button(props: { [string]: any }, onClick: (() -> ())?): Text
 		BackgroundColor3 = Theme.Color.raised,
 		BorderSizePixel = 0,
 		AutoButtonColor = true,
-		Font = Theme.Font.medium,
+		Font = Theme.Font.display,
 		TextSize = Theme.Text.body,
 		TextColor3 = Theme.Color.text,
-		Size = UDim2.new(1, 0, 0, 34),
+		Size = UDim2.new(1, 0, 0, 38),
 		Text = "Button",
 	}
 	for key, value in props do
 		merged[key] = value
 	end
 
-	local button = create("TextButton", merged, { Components.corner(Theme.Radius.small) })
+	local button = create("TextButton", merged, {
+		Components.corner(Theme.Radius.medium),
+		Components.stroke(Theme.Color.outline, Theme.Stroke.thick),
+	})
 
 	if onClick then
 		local busy = false
@@ -316,5 +324,246 @@ function Components.spiderCard(
 
 	return card
 end
+
+-- ---------- HUD widgets (cartoon style) ----------
+
+--[[
+	A text label with a heavy outline. The outline is what makes bright text
+	readable against a bright 3D world -- without it, gold-on-grass is
+	unreadable at every screen size.
+]]
+function Components.outlineLabel(props: { [string]: any }): TextLabel
+	local merged: { [string]: any } = {
+		BackgroundTransparency = 1,
+		Font = Theme.Font.display,
+		TextSize = Theme.Text.header,
+		TextColor3 = Theme.Color.text,
+		Text = "",
+	}
+	for key, value in props do
+		merged[key] = value
+	end
+
+	local label = create("TextLabel", merged)
+	create("UIStroke", {
+		Color = Theme.Color.outline,
+		Thickness = Theme.Stroke.thick,
+		Parent = label,
+	})
+	return label
+end
+
+--[[
+	A small round count badge, the red "3" that sits on a button corner.
+	Returns nil when count is 0 so callers can just parent whatever they get
+	back without branching.
+]]
+function Components.badge(count: number): Frame?
+	if count <= 0 then
+		return nil
+	end
+	local frame = create("Frame", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 4, 0, -4),
+		Size = UDim2.fromOffset(22, 22),
+		BackgroundColor3 = Theme.Color.danger,
+		BorderSizePixel = 0,
+		ZIndex = 5,
+	}, {
+		Components.corner(Theme.Radius.pill),
+		Components.stroke(Theme.Color.outline, Theme.Stroke.thin),
+	})
+
+	Components.outlineLabel({
+		Size = UDim2.fromScale(1, 1),
+		Text = count > 9 and "9+" or tostring(count),
+		TextSize = Theme.Text.tiny,
+		ZIndex = 6,
+		Parent = frame,
+	})
+
+	return frame
+end
+
+--[[
+	One of the big square buttons in the right-hand rail (SHOP, REWARDS...).
+	`badgeCount` renders the notification dot; pass 0 for none.
+]]
+function Components.railButton(props: { [string]: any }, onClick: (() -> ())?): TextButton
+	local label = props.Label or "?"
+	local fill = props.Fill or Theme.Color.btnNeutral
+	local badgeCount = props.BadgeCount or 0
+
+	local cleaned: { [string]: any } = {}
+	for key, value in props do
+		if key ~= "Label" and key ~= "Fill" and key ~= "BadgeCount" then
+			cleaned[key] = value
+		end
+	end
+	cleaned.BackgroundColor3 = fill
+	cleaned.Text = ""
+	cleaned.Size = cleaned.Size or UDim2.fromOffset(62, 62)
+
+	local button = Components.button(cleaned, onClick)
+
+	Components.outlineLabel({
+		Size = UDim2.fromScale(1, 1),
+		Text = label,
+		TextSize = Theme.Text.small,
+		TextWrapped = true,
+		Parent = button,
+	})
+
+	local badge = Components.badge(badgeCount)
+	if badge then
+		badge.Parent = button
+	end
+
+	return button
+end
+
+--[[
+	A currency pill for the top-left HUD. Returns the frame and the value
+	label, so the caller can update the number without rebuilding the widget
+	sixty times a second.
+]]
+function Components.currencyChip(currency: string, glyph: string): (Frame, TextLabel)
+	local frame = create("Frame", {
+		Size = UDim2.fromOffset(158, 40),
+		BackgroundColor3 = Theme.Color.panel,
+		BorderSizePixel = 0,
+	}, {
+		Components.corner(Theme.Radius.pill),
+		Components.stroke(Theme.Color.outline, Theme.Stroke.thick),
+	})
+
+	Components.outlineLabel({
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(0, 30, 1, 0),
+		Text = glyph,
+		TextSize = Theme.Text.title,
+		TextColor3 = Theme.currencyColor(currency),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Parent = frame,
+	})
+
+	local value = Components.outlineLabel({
+		Position = UDim2.fromOffset(42, 0),
+		Size = UDim2.new(1, -52, 1, 0),
+		Text = "0",
+		TextSize = Theme.Text.header,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = frame,
+	})
+
+	return frame, value
+end
+
+--[[
+	A labelled countdown row: "NEXT EGG   4:58" with a progress bar under it.
+	Returns the frame plus the two things that change, so updates are cheap.
+]]
+function Components.timerPanel(title: string): (Frame, TextLabel, Frame)
+	local frame = Components.panel({
+		Size = UDim2.new(1, 0, 0, 58),
+		BackgroundColor3 = Theme.Color.panel,
+	})
+
+	Components.outlineLabel({
+		Position = UDim2.fromOffset(12, 6),
+		Size = UDim2.new(1, -24, 0, 18),
+		Text = title,
+		TextSize = Theme.Text.small,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = frame,
+	})
+
+	local value = Components.outlineLabel({
+		Position = UDim2.fromOffset(12, 4),
+		Size = UDim2.new(1, -24, 0, 20),
+		Text = "--",
+		TextSize = Theme.Text.header,
+		TextColor3 = Theme.Color.gold,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Parent = frame,
+	})
+
+	local track = create("Frame", {
+		Position = UDim2.fromOffset(12, 34),
+		Size = UDim2.new(1, -24, 0, 12),
+		BackgroundColor3 = Theme.Color.line,
+		BorderSizePixel = 0,
+		Parent = frame,
+	}, { Components.corner(Theme.Radius.pill) })
+
+	local fill = create("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Theme.Color.accent,
+		BorderSizePixel = 0,
+		Parent = track,
+	}, { Components.corner(Theme.Radius.pill) })
+
+	return frame, value, fill
+end
+
+--[[
+	The odds disclosure table.
+
+	This is a COMPLIANCE surface, not decoration. Roblox requires that a
+	player can see every possible outcome and its numerical odds before a
+	paid random item -- and buying currency that then buys an egg sac counts.
+	The rows handed in here come from the server, derived from the same
+	weight table the roll uses, so what is displayed cannot drift from what
+	is rolled. Never hardcode percentages into this function.
+]]
+function Components.oddsTable(rows: { any }, props: { [string]: any }?): Frame
+	local merged: { [string]: any } = {
+		Size = UDim2.new(1, 0, 0, 24 + (#rows * 22)),
+		BackgroundColor3 = Theme.Color.panel,
+	}
+	if props then
+		for key, value in props do
+			merged[key] = value
+		end
+	end
+
+	local frame = Components.panel(merged)
+
+	Components.outlineLabel({
+		Position = UDim2.fromOffset(10, 2),
+		Size = UDim2.new(1, -20, 0, 20),
+		Text = "HATCH CHANCES",
+		TextSize = Theme.Text.tiny,
+		TextColor3 = Theme.Color.sub,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = frame,
+	})
+
+	for index, row in ipairs(rows) do
+		local y = 22 + ((index - 1) * 22)
+
+		Components.outlineLabel({
+			Position = UDim2.fromOffset(10, y),
+			Size = UDim2.new(0.5, 0, 0, 20),
+			Text = row.rarity,
+			TextSize = Theme.Text.small,
+			TextColor3 = Theme.rarityColor(row.rarity),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Parent = frame,
+		})
+
+		Components.outlineLabel({
+			Position = UDim2.new(0.5, 0, 0, y),
+			Size = UDim2.new(0.5, -10, 0, 20),
+			Text = string.format("%.2f%%", row.percent),
+			TextSize = Theme.Text.small,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			Parent = frame,
+		})
+	end
+
+	return frame
+end
+
 
 return Components

@@ -3,7 +3,7 @@
 	EconomyService
 	--------------
 	The ONLY place currency is added or removed. Every other service asks this
-	module to move money; none of them touch profile.pesos directly.
+	module to move money; none of them touch profile.cash directly.
 
 	Why that rule matters: when a duplication bug shows up (and one will), you
 	have exactly one file to audit instead of six.
@@ -16,27 +16,57 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Shared.Config)
 local Types = require(ReplicatedStorage.Shared.Types)
 
+local BoostService = require(script.Parent.BoostService)
+
 local EconomyService = {}
 
 -- ==========================================================
 -- MULTIPLIERS
 -- ==========================================================
 
--- Permanent earnings bonus from rebirths. Applied to Pesos payouts and
+-- Permanent earnings bonus from rebirths. Applied to Cash payouts and
 -- passive Bug income alike.
 function EconomyService.rebirthMultiplier(profile: Types.Profile): number
 	return 1 + (Config.Rebirth.MultiplierPerRebirth * profile.rebirths)
+end
+
+-- Cash multiplier granted by owned gamepasses.
+--
+-- Read straight out of Config rather than requiring MonetizationService:
+-- MonetizationService -> SpiderService -> EconomyService, so requiring it
+-- back from here would close a require cycle and Luau would hand you a
+-- half-initialised table at 2am with no useful error.
+function EconomyService.passCashMultiplier(profile: Types.Profile): number
+	local mult = 1.0
+	for id, owned in pairs(profile.ownedPasses or {}) do
+		if owned then
+			local effect = Config.Shop.PassEffects[id]
+			if effect and effect.cashMultiplier then
+				mult *= effect.cashMultiplier
+			end
+		end
+	end
+	return mult
+end
+
+-- Everything that scales a CASH payout, in one number: permanent rebirth
+-- bonus x active Cash boost x gamepass. This is what the HUD should show,
+-- so "x4.0" on screen always equals what the next fight actually pays.
+function EconomyService.earningsMultiplier(profile: Types.Profile): number
+	return EconomyService.rebirthMultiplier(profile)
+		* BoostService.multiplier(profile, "Cash")
+		* EconomyService.passCashMultiplier(profile)
 end
 
 -- ==========================================================
 -- BALANCES
 -- ==========================================================
 
-local VALID_CURRENCIES = { Pesos = true, Bugs = true }
+local VALID_CURRENCIES = { Cash = true, Bugs = true }
 
 function EconomyService.getBalance(profile: Types.Profile, currency: string): number
-	if currency == "Pesos" then
-		return profile.pesos
+	if currency == "Cash" then
+		return profile.cash
 	elseif currency == "Bugs" then
 		return profile.bugs
 	end
@@ -61,8 +91,8 @@ function EconomyService.spend(profile: Types.Profile, currency: string, amount: 
 	end
 
 	amount = math.floor(amount)
-	if currency == "Pesos" then
-		profile.pesos -= amount
+	if currency == "Cash" then
+		profile.cash -= amount
 	else
 		profile.bugs -= amount
 	end
@@ -86,13 +116,20 @@ function EconomyService.award(
 	end
 
 	if applyMultiplier then
-		amount *= EconomyService.rebirthMultiplier(profile)
+		-- Cash picks up boosts and gamepasses; Bugs only ever scale with
+		-- rebirths. Keeping the Cash boost off Bugs is deliberate: Bugs gate
+		-- fusion, and a x2 there would collapse the fusion curve.
+		if currency == "Cash" then
+			amount *= EconomyService.earningsMultiplier(profile)
+		else
+			amount *= EconomyService.rebirthMultiplier(profile)
+		end
 	end
 	amount = math.floor(amount)
 
-	if currency == "Pesos" then
-		profile.pesos += amount
-		profile.lifetimePesos += amount
+	if currency == "Cash" then
+		profile.cash += amount
+		profile.lifetimeCash += amount
 	else
 		profile.bugs += amount
 	end

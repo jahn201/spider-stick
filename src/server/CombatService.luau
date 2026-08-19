@@ -34,14 +34,14 @@ local rng = Random.new()
 
 -- Flavour names for generated Stick opponents. Purely cosmetic.
 local OPPONENT_NAMES = {
-	"Mang Berting's Gagamba",
-	"Aling Rosa's Kampeon",
-	"Tondo Terror",
-	"Bukid Champion",
-	"Palengke Brawler",
-	"Kanto Kid",
-	"Bagsakan Bruiser",
-	"Sampaloc Slinger",
+	"Rookie's Pride",
+	"Ironweb Betty",
+	"Downtown Terror",
+	"Farmhand Champion",
+	"Market Brawler",
+	"Corner Kid",
+	"Alley Bruiser",
+	"Underdog Slinger",
 }
 
 -- ==========================================================
@@ -136,7 +136,7 @@ function CombatService.stickFight(profile: Types.Profile, tierId: string?): Type
 	local won = playerScore >= opponentScore
 
 	local payoutBase = tier.basePayout * (if won then 1 else Config.Stick.LossPayoutFraction)
-	local payout = EconomyService.award(profile, "Pesos", payoutBase, true)
+	local payout = EconomyService.award(profile, "Cash", payoutBase, true)
 
 	if won then
 		profile.stickWins += 1
@@ -213,7 +213,7 @@ function CombatService.towerFight(profile: Types.Profile, floor: number?): Types
 		if firstClear then
 			profile.towerFloor = target
 		end
-		payout = EconomyService.award(profile, "Pesos", CombatService.towerReward(target, firstClear), true)
+		payout = EconomyService.award(profile, "Cash", CombatService.towerReward(target, firstClear), true)
 	end
 
 	return {

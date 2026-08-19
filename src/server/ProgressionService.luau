@@ -6,9 +6,9 @@
 	earnings multiplier, extra inventory slots, and access to better egg sacs.
 
 	WHAT RESETS
-		Pesos, Bugs, spider collection, Tower floor.
+		Cash, Bugs, spider collection, Tower floor.
 	WHAT SURVIVES
-		Rebirth count, lifetime Pesos, Stick win count (so match tiers stay
+		Rebirth count, lifetime Cash, Stick win count (so match tiers stay
 		unlocked -- relocking them punishes the player for prestiging, which
 		is exactly backwards), and mutated spiders if Config allows.
 
@@ -24,7 +24,7 @@ local SpiderService = require(script.Parent.SpiderService)
 
 local ProgressionService = {}
 
--- Pesos needed for the player's NEXT rebirth.
+-- Cash needed for the player's NEXT rebirth.
 function ProgressionService.rebirthCost(profile: Types.Profile): number
 	return math.floor(Config.Rebirth.BaseCost * (Config.Rebirth.CostGrowth ^ profile.rebirths))
 end
@@ -35,8 +35,8 @@ function ProgressionService.canRebirth(profile: Types.Profile): (boolean, string
 	end
 
 	local cost = ProgressionService.rebirthCost(profile)
-	if profile.pesos < cost then
-		return false, ("You need %d Pesos to rebirth."):format(cost)
+	if profile.cash < cost then
+		return false, ("You need %d Cash to rebirth."):format(cost)
 	end
 
 	return true, nil
@@ -61,7 +61,7 @@ function ProgressionService.rebirth(profile: Types.Profile): Types.Response
 	end
 
 	profile.rebirths += 1
-	profile.pesos = Config.Currency.Pesos.StartingAmount
+	profile.cash = Config.Currency.Cash.StartingAmount
 	profile.bugs = Config.Currency.Bugs.StartingAmount
 	profile.spiders = kept
 	profile.equippedUid = nil
@@ -82,7 +82,7 @@ function ProgressionService.rebirth(profile: Types.Profile): Types.Response
 	return {
 		ok = true,
 		rebirths = profile.rebirths,
-		spentPesos = cost,
+		spentCash = cost,
 		keptSpiders = #kept,
 		nextCost = ProgressionService.rebirthCost(profile),
 		multiplier = 1 + (Config.Rebirth.MultiplierPerRebirth * profile.rebirths),

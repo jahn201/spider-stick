@@ -26,6 +26,10 @@ local SpiderService = require(script.Parent.SpiderService)
 local RemoteRouter = require(script.Parent.RemoteRouter)
 local WorldService = require(script.Parent.WorldService)
 local SpiderDisplay = require(script.Parent.SpiderDisplay)
+local BoostService = require(script.Parent.BoostService)
+local RewardService = require(script.Parent.RewardService)
+local MonetizationService = require(script.Parent.MonetizationService)
+local LeaderboardService = require(script.Parent.LeaderboardService)
 
 -- How often online players receive their passive Bug income.
 local ONLINE_TICK_SECONDS = 60
@@ -52,7 +56,24 @@ WorldService.init()
 --    RemoteRouter.init(), because it subscribes to state changes.
 SpiderDisplay.init()
 
--- 6. Autosave loop + shutdown save.
+-- 6. Retention: playtime session tracking + cleanup on leave.
+RewardService.init()
+
+-- 7. Monetization. Binds ProcessReceipt, which MUST be bound exactly once
+--    per server -- a second binding silently replaces the first and every
+--    in-flight purchase is lost.
+MonetizationService.init({
+	DataService = DataService,
+	EconomyService = EconomyService,
+	onGranted = function(player)
+		RemoteRouter.pushState(player)
+	end,
+})
+
+-- 8. In-server leaderboard broadcast loop.
+LeaderboardService.init({ DataService = DataService })
+
+-- 9. Autosave loop + shutdown save.
 DataService.startAutosave()
 
 -- ==========================================================
@@ -69,13 +90,26 @@ local function onPlayerAdded(player: Player)
 	end
 
 	-- Brand new player: hand them a free spider so they can fight immediately.
-	-- Making someone spend their starting Pesos before they've seen a single
+	-- Making someone spend their starting Cash before they've seen a single
 	-- fight is the fastest way to lose them in the first 30 seconds.
 	if #profile.spiders == 0 and profile.hatchCount == 0 then
-		local starter = SpiderService.createSpider("Common", "Bahay")
+		local starter = SpiderService.createSpider("Common", "HouseSpider")
 		table.insert(profile.spiders, starter)
 		profile.equippedUid = starter.uid
 	end
+
+	-- Drop boosts that expired while they were offline, so the HUD never
+	-- shows a live boost that does nothing.
+	BoostService.prune(profile)
+
+	-- Advance the free-egg timer for the time they were away, and start the
+	-- playtime chest clock for this session.
+	RewardService.tickFreeEggs(profile)
+	RewardService.startSession(player)
+
+	-- Ask Roblox what passes they own. Yields; safe here because we are
+	-- already inside a spawned per-player thread.
+	MonetizationService.refreshPasses(player, profile)
 
 	-- Pay out time spent away.
 	local offlineBugs, secondsAway = EconomyService.claimOffline(profile)
@@ -109,6 +143,29 @@ end
 
 Players.PlayerRemoving:Connect(function(player)
 	DataService.release(player)
+end)
+
+-- ==========================================================
+-- FREE EGG TICK
+-- ==========================================================
+-- The free-egg timer is resolved from wall-clock stamps, so it does not
+-- strictly need a loop -- but without one the HUD countdown only refreshes
+-- when the player happens to do something else, which reads as frozen.
+
+task.spawn(function()
+	while true do
+		task.wait(Config.Rewards.FreeEgg.IntervalSeconds)
+		for _, player in Players:GetPlayers() do
+			local profile = DataService.get(player)
+			if profile then
+				local before = profile.freeEggStored or 0
+				RewardService.tickFreeEggs(profile)
+				if (profile.freeEggStored or 0) ~= before then
+					RemoteRouter.pushState(player)
+				end
+			end
+		end
+	end
 end)
 
 -- ==========================================================

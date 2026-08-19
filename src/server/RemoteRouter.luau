@@ -31,6 +31,10 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local DataService = require(script.Parent.DataService)
 local EconomyService = require(script.Parent.EconomyService)
 local SpiderService = require(script.Parent.SpiderService)
+local BoostService = require(script.Parent.BoostService)
+local RewardService = require(script.Parent.RewardService)
+local CodeService = require(script.Parent.CodeService)
+local MonetizationService = require(script.Parent.MonetizationService)
 local CombatService = require(script.Parent.CombatService)
 local ProgressionService = require(script.Parent.ProgressionService)
 
@@ -99,8 +103,25 @@ end
 
 -- Everything the UI needs, in one payload: the raw profile plus the derived
 -- numbers the client would otherwise have to recompute (and get wrong).
-function RemoteRouter.buildClientState(profile: Types.Profile)
+-- Combined luck from the active Luck boost and any owned gamepass.
+-- Computed here rather than inside SpiderService so the roll code stays
+-- ignorant of boosts, passes and players.
+function RemoteRouter.luckMultiplier(profile: Types.Profile): number
+	return BoostService.multiplier(profile, "Luck") * MonetizationService.passEffects(profile).luckMultiplier
+end
+
+function RemoteRouter.buildClientState(profile: Types.Profile, player: Player?)
 	local equipped = SpiderService.getEquipped(profile)
+	local luck = RemoteRouter.luckMultiplier(profile)
+
+	-- Disclosed hatch odds for every sac, built from the same weight maths the
+	-- roll uses. Sent with the profile so the odds panel is always populated
+	-- BEFORE the player can reach a purchase button -- which is what the
+	-- paid-random-items policy actually requires.
+	local odds = {}
+	for sacId in pairs(Config.EggSacs) do
+		odds[sacId] = MonetizationService.hatchOdds(profile, sacId, luck)
+	end
 
 	return {
 		profile = profile,
@@ -108,7 +129,8 @@ function RemoteRouter.buildClientState(profile: Types.Profile)
 			maxSlots = SpiderService.maxSlots(profile),
 			usedSlots = #profile.spiders,
 			equippedUid = if equipped then equipped.uid else nil,
-			earningsMultiplier = EconomyService.rebirthMultiplier(profile),
+			earningsMultiplier = EconomyService.earningsMultiplier(profile),
+			luckMultiplier = luck,
 			passiveBugsPerMinute = EconomyService.passiveBugsPerMinute(profile),
 			rebirthCost = ProgressionService.rebirthCost(profile),
 			canRebirth = (ProgressionService.canRebirth(profile)),
@@ -116,6 +138,18 @@ function RemoteRouter.buildClientState(profile: Types.Profile)
 			unlockedTierIds = CombatService.unlockedTiers(profile),
 			nextTowerFloor = math.min(profile.towerFloor + 1, Config.Tower.MaxFloor),
 			persistent = DataService.isPersistent(),
+
+			-- Phase 2
+			boosts = BoostService.summary(profile),
+			daily = RewardService.dailyStatus(profile),
+			playtime = if player then RewardService.playtimeStatus(player) else nil,
+			freeEgg = RewardService.freeEggStatus(profile),
+			unusedCodes = CodeService.unusedCount(profile),
+			hatchOdds = odds,
+			-- Shipped with the profile rather than fetched by the Shop screen.
+			-- The screen contract is "render what the server sent"; the moment
+			-- a screen calls a remote from inside refresh() it can loop.
+			shop = if player then MonetizationService.buildShop(player, profile) else nil,
 		},
 	}
 end
@@ -136,7 +170,7 @@ function RemoteRouter.pushState(player: Player)
 	end
 	-- Small profiles, so we push the whole thing. If collections ever grow
 	-- into the hundreds, switch this to a delta update.
-	Net.event("ProfileUpdated"):FireClient(player, RemoteRouter.buildClientState(profile))
+	Net.event("ProfileUpdated"):FireClient(player, RemoteRouter.buildClientState(profile, player))
 
 	-- Spawned so a slow listener can never stall the remote that triggered it.
 	for _, callback in stateListeners do
@@ -169,7 +203,13 @@ end
 
 -- Wraps a handler with the rate limit, the profile lookup, and the pcall,
 -- so no individual handler has to remember any of it.
-local function handler(limitKey: string, fn: (Player, Types.Profile, ...any) -> Types.Response)
+-- opts.silent -- this handler is a pure READ and must not broadcast a state
+--                push. Without it a read that the client calls from its own
+--                render path becomes an infinite loop: push -> re-render ->
+--                read -> push. That is not hypothetical; GetShop did exactly
+--                that and only stopped when the rate limiter caught it.
+local function handler(limitKey: string, fn: (Player, Types.Profile, ...any) -> Types.Response, opts: { silent: boolean? }?)
+	local silent = opts ~= nil and opts.silent == true
 	return function(player: Player, ...): Types.Response
 		if not allow(player, limitKey) then
 			return { ok = false, err = "Slow down." }
@@ -192,7 +232,7 @@ local function handler(limitKey: string, fn: (Player, Types.Profile, ...any) -> 
 			return { ok = false, err = "Something went wrong. Try again." }
 		end
 
-		if result.ok then
+		if result.ok and not silent then
 			RemoteRouter.pushState(player)
 		end
 
@@ -207,14 +247,14 @@ end
 local handlers: { [string]: (Player, ...any) -> any } = {}
 
 handlers.GetProfile = handler("Default", function(player, profile)
-	return { ok = true, state = RemoteRouter.buildClientState(profile) }
-end)
+	return { ok = true, state = RemoteRouter.buildClientState(profile, player) }
+end, { silent = true })
 
 handlers.Hatch = handler("Hatch", function(player, profile, sacId)
-	if not isCleanString(sacId) then
+	if not isCleanString(sacId) or not Config.EggSacs[sacId] then
 		return { ok = false, err = "Invalid sac." }
 	end
-	return SpiderService.hatch(profile, sacId)
+	return SpiderService.hatch(profile, sacId, { luckMultiplier = RemoteRouter.luckMultiplier(profile) })
 end)
 
 handlers.StickFight = handler("Fight", function(player, profile, tierId)
@@ -260,6 +300,43 @@ end)
 
 handlers.Rebirth = handler("Rebirth", function(player, profile)
 	return ProgressionService.rebirth(profile)
+end)
+
+-- ---- Phase 2: retention ----
+
+handlers.ClaimDaily = handler("Reward", function(player, profile)
+	return RewardService.claimDaily(profile)
+end)
+
+handlers.ClaimPlaytime = handler("Reward", function(player, profile, index)
+	if not isCleanNumber(index) then
+		return { ok = false, err = "Invalid chest." }
+	end
+	return RewardService.claimPlaytime(player, profile, math.floor(index))
+end)
+
+handlers.ClaimFreeEgg = handler("Hatch", function(player, profile)
+	return RewardService.claimFreeEgg(profile)
+end)
+
+handlers.RedeemCode = handler("Code", function(player, profile, code)
+	if not isCleanString(code) then
+		return { ok = false, err = "Enter a code." }
+	end
+	return CodeService.redeem(profile, code)
+end)
+
+-- ---- Phase 2: monetization ----
+
+handlers.GetShop = handler("Default", function(player, profile)
+	return { ok = true, shop = MonetizationService.buildShop(player, profile) }
+end, { silent = true })
+
+handlers.PromptPurchase = handler("Purchase", function(player, profile, kind, id)
+	if not isCleanString(kind) or not isCleanString(id) then
+		return { ok = false, err = "Invalid purchase." }
+	end
+	return MonetizationService.prompt(player, profile, kind, id)
 end)
 
 -- ==========================================================
